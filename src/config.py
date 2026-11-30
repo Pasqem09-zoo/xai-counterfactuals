@@ -52,3 +52,15 @@ elif torch.backends.mps.is_available():
     DEVICE = torch.device("mps")
 else:
     DEVICE = torch.device("cpu")
+
+
+
+
+# ---------------------
+# # Additional configuration parameters for CFRL experiments
+
+# Inference configuration
+VAE_AUDIT_BATCH_SIZE = 8
+
+
+
