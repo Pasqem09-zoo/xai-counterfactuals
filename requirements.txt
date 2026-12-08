@@ -18,3 +18,8 @@ ipykernel
 
 # Explainable AI
 # Alibi dependencies will be added after compatibility tests.
+
+
+# Explainable AI and VAE
+diffusers==0.35.2
+huggingface-hub==0.36.2

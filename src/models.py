@@ -13,11 +13,12 @@ from src.config import DROPOUT
 class ResNet18Classifier(nn.Module):
     """ResNet18 pretrained on ImageNet, adapted to binary classification."""
 
-    def __init__(self):
+    def __init__(self, pretrained=True):
         super().__init__()
+        weights = ResNet18_Weights.DEFAULT if pretrained else None
 
         # Load pretrained ResNet18
-        self.model = resnet18(weights=ResNet18_Weights.DEFAULT)
+        self.model = resnet18(weights=weights)
 
         # Replace the original classification layer
         num_features = self.model.fc.in_features
@@ -39,10 +40,11 @@ class ResNet18Classifier(nn.Module):
 class ResNet50Classifier(nn.Module):
     """ResNet50 pretrained on ImageNet for real/fake classification."""
 
-    def __init__(self):
+    def __init__(self, pretrained=True):
         super().__init__()
+        weights = ResNet50_Weights.DEFAULT if pretrained else None
 
-        self.model = resnet50(weights=ResNet50_Weights.DEFAULT)
+        self.model = resnet50(weights=weights)
 
         num_features = self.model.fc.in_features
 
