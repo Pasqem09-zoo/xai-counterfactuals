@@ -1,159 +1,175 @@
-"""Train Alibi CFRL on selected, reconstruction-stable real/fake faces."""
+"""Addestra CounterfactualRL e valuta i controfattuali su immagini mai viste."""
 
-import argparse
 import json
 import random
 import time
 from pathlib import Path
+
 import numpy as np
 import torch
 import wandb
-
 from alibi.explainers import CounterfactualRL
-from tqdm.auto import tqdm
 from sklearn.model_selection import train_test_split
+from tqdm.auto import tqdm
 
-from src.config import *
+from src.config import (
+    CHECKPOINT_DIR,
+    CHECKPOINT_NAME,
+    CHECKPOINT_PATH,
+    CLASS_NAMES,
+    CFRL_BUNDLE_DIR,
+    CFRL_COEFF_CONSISTENCY,
+    CFRL_COEFF_SPARSITY,
+    CFRL_DEVICE,
+    CFRL_EVAL_PIXEL_THRESHOLD,
+    CFRL_EVAL_SAMPLES,
+    CFRL_EXPLORATION_STEPS,
+    CFRL_LOG_EVERY,
+    CFRL_NUM_WORKERS,
+    CFRL_PRINT_EVERY,
+    CFRL_REWARD_TYPE,
+    CFRL_RUN_NAME,
+    CFRL_TRAIN_BATCH_SIZE,
+    CFRL_TRAIN_BUFFER_SIZE,
+    CFRL_TRAIN_STEPS,
+    CFRL_TRAINING_LATENTS_PATH,
+    CFRL_UPDATE_AFTER,
+    CFRL_USE_WANDB,
+    CFRL_VAL_EVAL_SAMPLES,
+    CFRL_VAL_FRACTION,
+    CFRL_WANDB_GROUP,
+    RANDOM_SEED,
+    RESULTS_DIR,
+    VAE_LATENT_DIM,
+    VAE_MODEL_NAME,
+    WANDB_PROJECT,
+)
 from src.cfrl.data import load_cfrl_data
+from src.cfrl.evaluate import evaluate_explainer
 from src.cfrl.models import (
-    VAEEncoder,
-    VAEDecoder,
-    NormalizedEncoder,
     NormalizedDecoder,
+    NormalizedEncoder,
+    VAEDecoder,
+    VAEEncoder,
     load_vae,
 )
 from src.cfrl.predictor import ResNetPredictor
-from src.cfrl.evaluate import evaluate_explainer
 from src.cfrl.utils import get_cfrl_reward, latent_consistency_loss
 
 
-def encoder_preprocessor(X):
-    """Convert NHWC RGB [0,1] to NCHW RGB [-1,1]."""
-    X = np.asarray(X, dtype=np.float32)
-    if X.ndim == 3:
-        X = X[None]
-    return np.transpose(X, (0, 3, 1, 2)) * 2.0 - 1.0
+def encoder_preprocessor(images):
+    """Da immagini NHWC [0,1] al formato NCHW [-1,1] del VAE."""
+    images = np.asarray(images, dtype=np.float32)
+    if images.ndim == 3:
+        images = images[None]
+    return images.transpose(0, 3, 1, 2) * 2.0 - 1.0
 
 
-def decoder_inv_preprocessor(X):
-    """Convert NCHW RGB [-1,1] to NHWC RGB [0,1]."""
-    X = np.asarray(X, dtype=np.float32)
-    return np.transpose(np.clip((X + 1.0) / 2.0, 0.0, 1.0), (0, 2, 3, 1))
-
+def decoder_inv_preprocessor(images):
+    """Da immagini NCHW [-1,1] al formato NHWC [0,1] di Alibi."""
+    images = np.asarray(images, dtype=np.float32)
+    return np.clip((images + 1.0) / 2.0, 0.0, 1.0).transpose(0, 2, 3, 1)
 
 
 class TrainingLogger:
-    """Log CFRL losses, reward and image distance."""
+    """Registra loss, reward, validita per target e distanza tra immagini."""
 
-    def __init__(self, path, every, wandb_enabled, predictor):
+    def __init__(self, path, predictor):
         self.path = Path(path)
-        self.every = every
-        self.wandb_enabled = wandb_enabled
         self.predictor = predictor
         self.calls = 0
 
     def __call__(self, step, update, model, sample, losses):
         self.calls += 1
-
-        if self.calls != 1 and self.calls % self.every != 0:
+        if self.calls != 1 and self.calls % CFRL_LOG_EVERY:
             return
 
         metrics = {}
-
-        # Actor, critic, sparsity and consistency losses
-        for key, value in losses.items():
+        for name, value in losses.items():
             if isinstance(value, torch.Tensor):
                 value = value.detach().cpu().numpy()
-
             array = np.asarray(value)
-            if array.size == 1:
-                number = float(array.item())
-                if np.isfinite(number):
-                    metrics[f"train/{key}"] = number
+            if array.size == 1 and np.isfinite(array.item()):
+                metrics[f"train/{name}"] = float(array.item())
 
-        # Convert counterfactuals back to NHWC RGB [0, 1]
-        X_cf = model.params["decoder_inv_preprocessor"](sample["X_cf"])
-        Y_t = sample["Y_t"]
+        # Le metriche seguenti riguardano il counterfactual generato dall'Actor.
+        cf_images = decoder_inv_preprocessor(sample["X_cf"])
+        original_images = decoder_inv_preprocessor(sample["X"])
+        targets = np.asarray(sample["Y_t"])
+        probabilities = self.predictor(cf_images)
+        target_ids = targets.argmax(axis=1)
+        predicted_ids = probabilities.argmax(axis=1)
 
-        # reward is computed in the latent space, but we log the reward and target probability for the generated counterfactuals in the original image space.
-        predictions = self.predictor(X_cf)
-        rewards = model.params["reward_func"](predictions, Y_t)
-        metrics["train/reward"] = float(np.mean(rewards))
+        metrics["train/reward"] = float(
+            np.mean(model.params["reward_func"](probabilities, targets))
+        )
         metrics["train/target_probability"] = float(
-            np.mean(np.sum(predictions * Y_t, axis=1))
+            np.mean(probabilities[np.arange(len(target_ids)), target_ids])
         )
-        metrics["train/hit_rate"] = float(
-            np.mean(predictions.argmax(axis=1) == Y_t.argmax(axis=1))
-        )
-
-        # Compute pixel distance in the original image space
-        X_original = model.params["decoder_inv_preprocessor"](sample["X"])
+        metrics["train/hit_rate"] = float(np.mean(predicted_ids == target_ids))
         metrics["train/pixel_l1"] = float(
-            np.mean(np.abs(X_original - X_cf))
+            np.mean(np.abs(original_images - cf_images))
         )
 
-        # Print training progress
+        # Senza questa distinzione, una validity media ~50% puo nascondere
+        # il collasso verso una sola classe (come nella run da 10k step).
+        for class_id, class_name in enumerate(CLASS_NAMES):
+            selected = target_ids == class_id
+            if selected.any():
+                metrics[f"train/hit_rate_{class_name}"] = float(
+                    np.mean(predicted_ids[selected] == class_id)
+                )
+                metrics[f"train/target_probability_{class_name}"] = float(
+                    np.mean(probabilities[selected, class_id])
+                )
+
+        record = {"update": self.calls, "step": int(step), **metrics}
+        with self.path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(record) + "\n")
+
         if self.calls == 1 or self.calls % CFRL_PRINT_EVERY == 0:
             tqdm.write(
                 f"u={self.calls:>4} | "
-                f"Actor={metrics['train/actor_loss']:+.3f} | "
-                f"Critic={metrics['train/critic_loss']:.3f} | "
-                f"Reward={metrics['train/reward']:.4f} | "
+                f"Actor={metrics.get('train/actor_loss', float('nan')):+.3f} | "
+                f"Critic={metrics.get('train/critic_loss', float('nan')):.3f} | "
+                f"Reward={metrics['train/reward']:.3f} | "
+                f"Hit={metrics['train/hit_rate']:.1%} | "
                 f"L1={metrics['train/pixel_l1']:.3f}"
             )
 
-        # Save locally
-        record = {"update": self.calls, "step": int(step), **metrics}
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
-
-        # Log to Weights & Biases
-        if self.wandb_enabled:
+        if CFRL_USE_WANDB:
             wandb.log(metrics, step=self.calls)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Train CFRL on FFHQ faces.")
-    parser.add_argument(
-        "--bundle",
-        type=Path,
-        default=CFRL_BUNDLE_DIR,
-    )
-    parser.add_argument("--checkpoint", type=Path, default=None)
-    parser.add_argument("--max-images", type=int, default=None)
-    parser.add_argument("--steps", type=int, default=CFRL_TRAIN_STEPS)
-    parser.add_argument("--batch-size", type=int, default=CFRL_TRAIN_BATCH_SIZE)
-    parser.add_argument("--buffer-size", type=int, default=CFRL_TRAIN_BUFFER_SIZE)
-    parser.add_argument("--sparsity", type=float, default=CFRL_COEFF_SPARSITY)
-    parser.add_argument("--consistency", type=float, default=CFRL_COEFF_CONSISTENCY)
-    parser.add_argument("--run-name", default=CFRL_RUN_NAME)
-    parser.add_argument(
-        "--wandb",
-        action=argparse.BooleanOptionalAction,
-        default=CFRL_USE_WANDB
-    )
-    args = parser.parse_args()
+    # Tutti gli iperparametri si impostano in src/config.py.
+    if CFRL_TRAIN_STEPS < 1 or CFRL_TRAIN_BATCH_SIZE < 1:
+        raise ValueError("Training steps e batch size devono essere positivi.")
+    if CFRL_TRAIN_BUFFER_SIZE < CFRL_TRAIN_BATCH_SIZE:
+        raise ValueError("Il replay buffer deve contenere almeno un batch.")
+    if CFRL_LOG_EVERY < 1 or CFRL_EVAL_SAMPLES < 1 or CFRL_PRINT_EVERY < 1:
+        raise ValueError("Le frequenze di logging e gli esempi devono essere positivi.")
+    if not 0 < CFRL_VAL_FRACTION < 1:
+        raise ValueError("CFRL_VAL_FRACTION deve essere tra 0 e 1.")
 
-    if args.steps < 1 or args.batch_size < 1 or args.buffer_size < args.batch_size:
-        parser.error("Require steps >= 1 and buffer-size >= batch-size >= 1.")
-    if CFRL_LOG_EVERY < 1 or CFRL_EVAL_SAMPLES < 1:
-        parser.error("CFRL_LOG_EVERY and CFRL_EVAL_SAMPLES must be >= 1.")
+    run_dir = CHECKPOINT_DIR / CFRL_RUN_NAME
+    if run_dir.exists():
+        raise FileExistsError(
+            f"La run '{CFRL_RUN_NAME}' esiste gia: cambia CFRL_RUN_NAME."
+        )
 
-    if args.bundle is None:
-        checkpoint_path = args.checkpoint or CHECKPOINT_PATH
+    # Il bundle e provvisorio: quando automatizzeremo la preparazione,
+    # CFRL_BUNDLE_DIR potra diventare None per usare i percorsi standard.
+    if CFRL_BUNDLE_DIR is None:
+        checkpoint_path = CHECKPOINT_PATH
         latent_path = CFRL_TRAINING_LATENTS_PATH
     else:
-        checkpoint_path = args.checkpoint or args.bundle / "checkpoints" / CHECKPOINT_NAME
-        latent_path = args.bundle / "results" / CFRL_TRAINING_LATENTS_PATH.name
+        checkpoint_path = CFRL_BUNDLE_DIR / "checkpoints" / CHECKPOINT_NAME
+        latent_path = CFRL_BUNDLE_DIR / "results" / CFRL_TRAINING_LATENTS_PATH.name
 
     for path in (checkpoint_path, latent_path):
         if not path.is_file():
-            raise FileNotFoundError(f"Required input not found: {path}")
-
-    # Alibi 0.9.6 PyTorch CFRL chooses CUDA or CPU internally; fall back
-    # to CPU on MPS-only machines to keep VAE, predictor, actor and critic aligned.
-    device = DEVICE if DEVICE.type != "mps" else torch.device("cpu")
-    print("CFRL device:", device, flush=True)
+            raise FileNotFoundError(f"File di input mancante: {path}")
 
     random.seed(RANDOM_SEED)
     np.random.seed(RANDOM_SEED)
@@ -161,200 +177,151 @@ def main():
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(RANDOM_SEED)
 
+    print("CFRL device:", CFRL_DEVICE, flush=True)
     print("Loading CFRL images...", flush=True)
-    X, y, center, scale = load_cfrl_data(
-        bundle_dir=args.bundle,
-        max_images=args.max_images,
+    images, labels, center, scale = load_cfrl_data(bundle_dir=CFRL_BUNDLE_DIR)
+    print(
+        f"Images: {images.shape} | "
+        f"Fake: {(labels == 0).sum()} | Real: {(labels == 1).sum()}",
+        flush=True,
     )
-    print("Images:", X.shape, "Fake:", int((y == 0).sum()),
-          "Real:", int((y == 1).sum()), flush=True)
-    print("Image memory (GiB):", round(X.nbytes / 1024**3, 2), flush=True)
-    if len(X) < args.batch_size:
-        raise ValueError("Fewer examples than the batch size.")
+    print(f"Image memory (GiB): {images.nbytes / 1024**3:.2f}", flush=True)
+    if len(images) < CFRL_TRAIN_BATCH_SIZE:
+        raise ValueError("Il dataset contiene meno immagini del batch size.")
 
-    predictor = ResNetPredictor(checkpoint_path=checkpoint_path, device=device)
-    vae = load_vae(VAE_MODEL_NAME, device=device)
-    encoder = NormalizedEncoder(VAEEncoder(vae), center, scale).to(device).eval()
-    decoder = NormalizedDecoder(VAEDecoder(vae), center, scale).to(device).eval()
+    predictor = ResNetPredictor(checkpoint_path=checkpoint_path, device=CFRL_DEVICE)
+    vae = load_vae(VAE_MODEL_NAME, device=CFRL_DEVICE)
+    encoder = NormalizedEncoder(VAEEncoder(vae), center, scale).to(CFRL_DEVICE).eval()
+    decoder = NormalizedDecoder(VAEDecoder(vae), center, scale).to(CFRL_DEVICE).eval()
     encoder.requires_grad_(False)
     decoder.requires_grad_(False)
 
-    # Check compatibility of the VAE and the stored latent representations.
-    n_probe = min(2, len(X))
-    probe = torch.from_numpy(encoder_preprocessor(X[:n_probe])).to(device)
+    # Evita di addestrare con un archivio di latenti generato da un altro VAE.
+    n_probe = min(2, len(images))
+    probe = torch.from_numpy(encoder_preprocessor(images[:n_probe])).to(CFRL_DEVICE)
     with torch.inference_mode():
         actual = encoder.base_encoder(probe).cpu().numpy()
-        reconstructed = decoder(encoder(probe)).cpu().numpy()
+        reconstruction = decoder(encoder(probe)).cpu().numpy()
     with np.load(latent_path, allow_pickle=False) as data:
         cached = data["latents"][:n_probe].reshape(n_probe, -1)
     latent_mae = float(np.mean(np.abs(actual - cached)))
-    rec_mae = float(np.mean(np.abs(X[:n_probe] - decoder_inv_preprocessor(reconstructed))))
+    reconstruction_mae = float(np.mean(
+        np.abs(images[:n_probe] - decoder_inv_preprocessor(reconstruction))
+    ))
     print(f"Cached latent agreement MAE: {latent_mae:.6g}", flush=True)
-    print(f"VAE reconstruction MAE ({n_probe} images): {rec_mae:.4f}", flush=True)
+    print(f"VAE reconstruction MAE ({n_probe} images): {reconstruction_mae:.4f}", flush=True)
     if not np.isfinite(latent_mae) or latent_mae > 1e-2:
-        raise ValueError("Cached latents do not match the loaded VAE.")
-    del probe, actual, reconstructed, cached
-
-
-    # ============================================================
-    # STRATIFIED TRAIN / VALIDATION SPLIT
-    # ============================================================
-
-    if not 0 < CFRL_VAL_FRACTION < 1:
-        raise ValueError("CFRL_VAL_FRACTION must be between 0 and 1.")
+        raise ValueError("I latenti salvati non corrispondono al VAE caricato.")
+    del probe, actual, reconstruction, cached
 
     train_idx, val_idx = train_test_split(
-        np.arange(len(y)),
+        np.arange(len(labels)),
         test_size=CFRL_VAL_FRACTION,
         random_state=RANDOM_SEED,
-        stratify=y,
+        stratify=labels,
     )
+    train_images = images[train_idx].copy()
+    val_images = images[val_idx].copy()
+    del images, labels  # Libera la copia completa del dataset (circa 2.47 GiB).
+    print(f"CFRL split | Train: {len(train_images)} | Validation: {len(val_images)}", flush=True)
 
-    # Keep validation images separate from CFRL training.
-    X_val = X[val_idx].copy()
-    y_val = y[val_idx].copy()
-
-    # From this point, X and y contain ONLY training images.
-    X = X[train_idx].copy()
-    y = y[train_idx].copy()
-
-    print(
-        f"CFRL split | Train: {len(X)} | Validation: {len(X_val)}",
-        flush=True,
-    )
-
-
-    out_dir = CHECKPOINT_DIR / args.run_name
-    if out_dir.exists():
-        raise FileExistsError(f"Run directory already exists: {out_dir}")
-    out_dir.mkdir(parents=True)
+    run_dir.mkdir(parents=True, exist_ok=False)
     np.savez_compressed(
-        out_dir / "split_indices.npz",
-        train_indices=train_idx,
-        val_indices=val_idx,
+        run_dir / "split_indices.npz", train_indices=train_idx, val_indices=val_idx
     )
-
     run_config = {
-        "run_name": args.run_name,
-        "steps": args.steps,
-        "batch_size": args.batch_size,
-        "buffer_size": args.buffer_size,
-        "coeff_sparsity": args.sparsity,
-        "coeff_consistency": args.consistency,
+        "run_name": CFRL_RUN_NAME,
+        "steps": CFRL_TRAIN_STEPS,
+        "batch_size": CFRL_TRAIN_BATCH_SIZE,
+        "buffer_size": CFRL_TRAIN_BUFFER_SIZE,
+        "coeff_sparsity": CFRL_COEFF_SPARSITY,
+        "coeff_consistency": CFRL_COEFF_CONSISTENCY,
+        "reward_type": CFRL_REWARD_TYPE,
         "exploration_steps": CFRL_EXPLORATION_STEPS,
         "update_after": CFRL_UPDATE_AFTER,
-        "num_workers": CFRL_NUM_WORKERS,
-        "log_every": CFRL_LOG_EVERY,
-        "n_images": len(X),
-        "device": str(device),
+        "n_train": len(train_images),
+        "n_validation": len(val_images),
+        "val_fraction": CFRL_VAL_FRACTION,
+        "seed": RANDOM_SEED,
+        "device": str(CFRL_DEVICE),
+        "vae_name": VAE_MODEL_NAME,
         "checkpoint_path": str(checkpoint_path),
         "latents_path": str(latent_path),
-        "vae_name": VAE_MODEL_NAME,
-        "seed": RANDOM_SEED,
-        "n_validation": len(X_val),
-        "val_fraction": CFRL_VAL_FRACTION,
     }
-    (out_dir / "run_config.json").write_text(json.dumps(run_config, indent=2), encoding="utf-8")
+    (run_dir / "run_config.json").write_text(
+        json.dumps(run_config, indent=2), encoding="utf-8"
+    )
 
-    use_wandb = args.wandb
     try:
-        if use_wandb:
+        if CFRL_USE_WANDB:
             wandb.init(
                 project=WANDB_PROJECT,
-                name=args.run_name,
+                name=CFRL_RUN_NAME,
                 group=CFRL_WANDB_GROUP,
                 job_type="cfrl_training",
                 config=run_config,
             )
-        logger = TrainingLogger(
-            path=out_dir / "losses.jsonl",
-            every=CFRL_LOG_EVERY,
-            wandb_enabled=use_wandb,
-            predictor=predictor,
-        )
+
         explainer = CounterfactualRL(
             predictor=predictor,
             encoder=encoder,
             decoder=decoder,
             latent_dim=VAE_LATENT_DIM,
-            coeff_sparsity=args.sparsity,
-            coeff_consistency=args.consistency,
+            coeff_sparsity=CFRL_COEFF_SPARSITY,
+            coeff_consistency=CFRL_COEFF_CONSISTENCY,
             consistency_loss=latent_consistency_loss,
             reward_func=get_cfrl_reward(CFRL_REWARD_TYPE),
             backend="pytorch",
             seed=RANDOM_SEED,
             encoder_preprocessor=encoder_preprocessor,
             decoder_inv_preprocessor=decoder_inv_preprocessor,
-            batch_size=args.batch_size,
-            train_steps=args.steps,
-            replay_buffer_size=args.buffer_size,
+            batch_size=CFRL_TRAIN_BATCH_SIZE,
+            train_steps=CFRL_TRAIN_STEPS,
+            replay_buffer_size=CFRL_TRAIN_BUFFER_SIZE,
             exploration_steps=CFRL_EXPLORATION_STEPS,
             update_after=CFRL_UPDATE_AFTER,
             num_workers=CFRL_NUM_WORKERS,
-            callbacks=[logger],
+            callbacks=[TrainingLogger(run_dir / "losses.jsonl", predictor)],
         )
         print("Alibi device:", explainer.params.get("device"), flush=True)
-        print(
-            "CFRL reward function:",
-            explainer.params["reward_func"].__name__,
-            flush=True
-        )
+        print("CFRL reward function:", CFRL_REWARD_TYPE, flush=True)
         print("Starting CFRL.fit...", flush=True)
         started = time.perf_counter()
-        explainer.fit(X=X)
-        elapsed = time.perf_counter() - started
-        print(f"Training finished in {elapsed:.1f}s", flush=True)
+        explainer.fit(X=train_images)
+        print(f"Training finished in {time.perf_counter() - started:.1f}s", flush=True)
 
-        # Save only the trained Actor
-        actor = explainer.params["actor"]
-        torch.save(
-            actor.state_dict(),
-            out_dir / "actor.pth"
-        )
-        print("Actor saved successfully.", flush=True)
-
-
-        # ============================================================
-        # HELD-OUT VALIDATION
-        # ============================================================
+        # Salva Actor e Critic per le analisi successive.
+        torch.save(explainer.params["actor"].state_dict(), run_dir / "actor.pth")
+        torch.save(explainer.params["critic"].state_dict(), run_dir / "critic.pth")
+        print("Actor and Critic saved successfully.", flush=True)
 
         print("Evaluating CFRL on validation set...", flush=True)
-
-        n_eval = min(CFRL_VAL_EVAL_SAMPLES, len(X_val))
-        eval_dir = RESULTS_DIR / "cfrl_evaluation" / args.run_name
-
+        eval_dir = RESULTS_DIR / "cfrl_evaluation" / CFRL_RUN_NAME
         val_metrics = evaluate_explainer(
             explainer=explainer,
             predictor=predictor,
-            X_eval=X_val[:n_eval],
-            batch_size=args.batch_size,
+            X_eval=val_images[:CFRL_VAL_EVAL_SAMPLES],
+            batch_size=CFRL_TRAIN_BATCH_SIZE,
             output_dir=eval_dir,
             pixel_threshold=CFRL_EVAL_PIXEL_THRESHOLD,
             max_examples=CFRL_EVAL_SAMPLES,
         )
-
         print(
-            f"Validation ({n_eval} images) | "
-            f"Validity: {val_metrics['validity']:.1%} | "
+            f"Validation | Validity: {val_metrics['validity']:.1%} | "
             f"Pixel L1: {val_metrics['pixel_l1']:.4f} | "
             f"Target confidence: {val_metrics['target_confidence']:.4f}",
             flush=True,
         )
-
-        if use_wandb:
+        if CFRL_USE_WANDB:
             wandb_metrics = {
                 f"val/{key}": value
                 for key, value in val_metrics.items()
                 if isinstance(value, (int, float))
             }
-
-            wandb_metrics["val/examples"] = wandb.Image(
-                str(eval_dir / "examples.png")
-            )
-
+            wandb_metrics["val/examples"] = wandb.Image(str(eval_dir / "examples.png"))
             wandb.log(wandb_metrics)
     finally:
-        if use_wandb:
+        if CFRL_USE_WANDB:
             wandb.finish()
 
 

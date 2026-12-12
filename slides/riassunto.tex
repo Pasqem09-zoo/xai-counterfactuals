@@ -1,109 +1,132 @@
 \documentclass[10pt,a4paper,oneside]{book}
 
-% -------------------------------------------------
-% LINGUA, FONT E MATEMATICA
-% -------------------------------------------------
-\usepackage[italian]{babel}
+% Compatibilita' con TeX Live sui server senza texlive-lang-italian.
+% Se italian.ldf e' disponibile, si usa babel italiano; altrimenti
+% il testo resta in italiano e si impostano manualmente le etichette.
+\IfFileExists{italian.ldf}{%
+    \usepackage[italian]{babel}%
+}{%
+    \renewcommand{\contentsname}{Indice}%
+    \renewcommand{\chaptername}{Capitolo}%
+    \renewcommand{\figurename}{Figura}%
+    \renewcommand{\tablename}{Tabella}%
+    \renewcommand{\bibname}{Bibliografia}%
+    \newcommand{\nomeMeseItaliano}{%
+        \ifcase\month\or gennaio\or febbraio\or marzo\or aprile\or maggio\or giugno%
+        \or luglio\or agosto\or settembre\or ottobre\or novembre\or dicembre\fi}%
+    \renewcommand{\today}{\number\day\space\nomeMeseItaliano\space\number\year}%
+}
+
+% Codifica e matematica
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
-\usepackage{microtype}
-\usepackage{amsmath,amssymb,mathtools}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\IfFileExists{microtype.sty}{\usepackage{microtype}}{}
+\usepackage{amsmath,amssymb}
+\IfFileExists{mathtools.sty}{\usepackage{mathtools}}{}
 
-% -------------------------------------------------
-% IMPAGINAZIONE
-% -------------------------------------------------
-\usepackage[
-    a4paper,
-    top=1.55cm,
-    bottom=1.60cm,
-    left=1.55cm,
-    right=1.55cm,
-    headsep=0.35cm,
-    footskip=0.80cm
-]{geometry}
-
-\usepackage{setspace}
-\setstretch{1.05}
-\usepackage{parskip}
+% Impaginazione: usa il layout originale quando i pacchetti ci sono.
+\IfFileExists{geometry.sty}{%
+    \usepackage[
+        a4paper,
+        top=1.55cm,
+        bottom=1.60cm,
+        left=1.55cm,
+        right=1.55cm,
+        headsep=0.35cm,
+        footskip=0.80cm
+    ]{geometry}%
+}{%
+    \setlength{\oddsidemargin}{-1in}%
+    \addtolength{\oddsidemargin}{1.55cm}%
+    \setlength{\evensidemargin}{\oddsidemargin}%
+    \setlength{\textwidth}{17.9cm}%
+    \setlength{\topmargin}{-1in}%
+    \addtolength{\topmargin}{1.55cm}%
+    \setlength{\textheight}{25.4cm}%
+    \setlength{\headsep}{0.35cm}%
+    \setlength{\footskip}{0.80cm}%
+}
+\IfFileExists{setspace.sty}{\usepackage{setspace}\setstretch{1.05}}{\linespread{1.05}}
+\IfFileExists{parskip.sty}{\usepackage{parskip}}{}
 \setlength{\parskip}{5pt}
 \setlength{\parindent}{0pt}
-\usepackage{enumitem}
-\setlist[itemize]{topsep=2pt,itemsep=2pt}
+\IfFileExists{enumitem.sty}{%
+    \usepackage{enumitem}%
+    \setlist[itemize]{topsep=2pt,itemsep=2pt}%
+}{}
 
-% -------------------------------------------------
-% TITOLI
-% -------------------------------------------------
-\usepackage{titlesec}
-\titleformat{\chapter}{\normalfont\LARGE\bfseries}{\thechapter.}{0.6em}{}
-\titleformat{\section}{\normalfont\Large\bfseries}{\thesection}{0.6em}{}
-\titleformat{\subsection}{\normalfont\large\bfseries}{\thesubsection}{0.6em}{}
-\titlespacing*{\chapter}{0pt}{-4pt}{12pt}
-\titlespacing*{\section}{0pt}{12pt}{5pt}
-\titlespacing*{\subsection}{0pt}{8pt}{3pt}
+% Titoli (se titlesec non e' installato si usa il layout standard).
+\IfFileExists{titlesec.sty}{%
+    \usepackage{titlesec}%
+    \titleformat{\chapter}{\normalfont\LARGE\bfseries}{\thechapter.}{0.6em}{}%
+    \titleformat{\section}{\normalfont\Large\bfseries}{\thesection}{0.6em}{}%
+    \titleformat{\subsection}{\normalfont\large\bfseries}{\thesubsection}{0.6em}{}%
+    \titlespacing*{\chapter}{0pt}{-4pt}{12pt}%
+    \titlespacing*{\section}{0pt}{12pt}{5pt}%
+    \titlespacing*{\subsection}{0pt}{8pt}{3pt}%
+}{}
 
-% -------------------------------------------------
-% BOX COLORATI
-% -------------------------------------------------
-\usepackage{xcolor}
-\usepackage[most]{tcolorbox}
-
-\tcbset{
-    enhanced,
-    breakable,
-    boxrule=0.4pt,
-    arc=1mm,
-    left=6pt,
-    right=6pt,
-    top=5pt,
-    bottom=5pt,
-    before skip=7pt,
-    after skip=7pt
+% Box: mantiene i tcolorbox originali quando disponibili;
+% altrimenti usa semplici ambienti testuali con lo stesso contenuto.
+\IfFileExists{tcolorbox.sty}{%
+    \usepackage[most]{tcolorbox}%
+    \tcbset{
+        enhanced,breakable,boxrule=0.4pt,arc=1mm,
+        left=6pt,right=6pt,top=5pt,bottom=5pt,
+        before skip=7pt,after skip=7pt
+    }
+    \newtcolorbox{definitionbox}[1]{
+        title=\textbf{Definizione -- ##1},
+        colback=blue!4,colframe=blue!55!black,
+        colbacktitle=blue!55!black,coltitle=white
+    }
+    \newtcolorbox{importantbox}[1]{
+        title=\textbf{Idea chiave -- ##1},
+        colback=orange!7,colframe=orange!70!black,
+        colbacktitle=orange!70!black,coltitle=white
+    }
+    \newtcolorbox{examplebox}[1]{
+        title=\textbf{Esempio -- ##1},
+        colback=green!5,colframe=green!45!black,
+        colbacktitle=green!45!black,coltitle=white
+    }
+    \newtcolorbox{warningbox}[1]{
+        title=\textbf{Attenzione -- ##1},
+        colback=red!5,colframe=red!65!black,
+        colbacktitle=red!65!black,coltitle=white
+    }
+}{%
+    \newenvironment{definitionbox}[1]
+        {\par\medskip\begingroup\noindent\textbf{Definizione -- ##1}\par\smallskip\noindent}
+        {\par\endgroup\medskip}
+    \newenvironment{importantbox}[1]
+        {\par\medskip\begingroup\noindent\textbf{Idea chiave -- ##1}\par\smallskip\noindent}
+        {\par\endgroup\medskip}
+    \newenvironment{examplebox}[1]
+        {\par\medskip\begingroup\noindent\textbf{Esempio -- ##1}\par\smallskip\noindent}
+        {\par\endgroup\medskip}
+    \newenvironment{warningbox}[1]
+        {\par\medskip\begingroup\noindent\textbf{Attenzione -- ##1}\par\smallskip\noindent}
+        {\par\endgroup\medskip}
 }
 
-\newtcolorbox{definitionbox}[1]{
-    title=\textbf{Definizione -- #1},
-    colback=blue!4,
-    colframe=blue!55!black,
-    colbacktitle=blue!55!black,
-    coltitle=white
+% Intestazioni, pagine e collegamenti.
+\IfFileExists{fancyhdr.sty}{%
+    \usepackage{fancyhdr}%
+    \pagestyle{fancy}%
+    \fancyhf{}%
+    \fancyhead[L]{XAI Counterfactuals}%
+    \fancyhead[R]{\nouppercase{\leftmark}}%
+    \fancyfoot[C]{\thepage}%
+    \setlength{\headheight}{13pt}%
+}{\pagestyle{plain}}
+\IfFileExists{hyperref.sty}{%
+    \usepackage[hidelinks]{hyperref}%
+}{%
+    \IfFileExists{url.sty}{\usepackage{url}}{}%
+    \providecommand{\url}[1]{\texttt{\detokenize{##1}}}%
 }
-
-\newtcolorbox{importantbox}[1]{
-    title=\textbf{Idea chiave -- #1},
-    colback=orange!7,
-    colframe=orange!70!black,
-    colbacktitle=orange!70!black,
-    coltitle=white
-}
-
-\newtcolorbox{examplebox}[1]{
-    title=\textbf{Esempio -- #1},
-    colback=green!5,
-    colframe=green!45!black,
-    colbacktitle=green!45!black,
-    coltitle=white
-}
-
-\newtcolorbox{warningbox}[1]{
-    title=\textbf{Attenzione -- #1},
-    colback=red!5,
-    colframe=red!65!black,
-    colbacktitle=red!65!black,
-    coltitle=white
-}
-
-% -------------------------------------------------
-% INTESTAZIONE E LINK
-% -------------------------------------------------
-\usepackage{fancyhdr}
-\pagestyle{fancy}
-\fancyhf{}
-\fancyhead[L]{XAI Counterfactuals}
-\fancyhead[R]{\nouppercase{\leftmark}}
-\fancyfoot[C]{\thepage}
-\setlength{\headheight}{13pt}
-\usepackage[hidelinks]{hyperref}
 
 % -------------------------------------------------
 % FRONTESPIZIO
@@ -296,7 +319,7 @@ dataset = datasets.ImageFolder(
 
 \textbf{ImageFolder} è una classe di Torchvision che costruisce
 automaticamente un dataset a partire da una directory organizzata
-in sottocartelle, ciascuna corrispondente a una classe (https://docs.pytorch.org/vision/main/generated/torchvision.datasets.ImageFolder.html). 
+in sottocartelle, ciascuna corrispondente a una classe (\url{https://docs.pytorch.org/vision/main/generated/torchvision.datasets.ImageFolder.html}). 
 
 
 Nel nostro caso:
@@ -1372,8 +1395,266 @@ e caricare ResNet18. Solo dopo iniziare il confronto dei metodi Alibi.
 \section{Classificatore ResNet18}
 \textit{Da completare: architettura, fine-tuning, iperparametri e metriche.}
 
-\section{Metodi controfattuali di Alibi}
-\textit{Da completare: prerequisiti, compatibilità e risultati dei quattro metodi.}
+
+\section{Counterfactual Reinforcement Learning (CFRL)}
+
+Counterfactual Reinforcement Learning (CFRL) è un metodo per generare spiegazioni controfattuali attraverso il \textit{Reinforcement Learning}. L'obiettivo è modificare un'osservazione affinché un classificatore produca una predizione desiderata, mantenendo le modifiche contenute e il risultato plausibile.
+
+A differenza dei metodi che risolvono un problema di ottimizzazione per ogni singola osservazione, CFRL apprende una funzione parametrica capace di generare direttamente controfattuali per nuovi input. Si tratta quindi di una forma di \textit{amortized optimization}.
+
+\subsection{Formulazione del problema}
+
+Consideriamo un classificatore già addestrato
+\[
+f:\mathcal X\rightarrow[0,1]^K,
+\]
+dove $K$ è il numero di classi. Data un'osservazione $x$ e una classe target $y_T$, vogliamo costruire un controfattuale $x_{CF}$ tale che
+\[
+\arg\max_k f_k(x_{CF})=y_T.
+\]
+
+Il problema può essere espresso come
+\[
+\min_{x_{CF}} d(x,x_{CF})
+\qquad \text{s.t.} \qquad
+\arg\max_k f_k(x_{CF})=y_T,
+\]
+dove $d$ misura la distanza tra osservazione originale e controfattuale.
+
+Nel nostro caso, $f$ è una ResNet50 addestrata a distinguere immagini \textit{fake} e \textit{real}, dunque $K=2$.
+
+\subsection{Rappresentazione latente}
+
+Per ridurre la dimensionalità del problema, CFRL opera nello spazio latente di un modello generativo, nel nostro caso un VAE.
+
+Indichiamo con $E$ l'encoder e con $D$ il decoder:
+\[
+z=E(x), \qquad x\simeq D(z).
+\]
+
+L'Actor non genera direttamente una nuova immagine, ma una rappresentazione latente controfattuale $z_{CF}$, successivamente decodificata:
+\[
+\boxed{x_{CF}=D(z_{CF}).}
+\]
+
+Nel nostro progetto, immagini RGB di dimensione $224\times224$ vengono rappresentate da vettori latenti di dimensione
+\[
+d_z=4\cdot28\cdot28=3136.
+\]
+
+Questo riduce lo spazio di ricerca e sfrutta la rappresentazione appresa dal VAE. Tuttavia, se $z_{CF}$ appartiene a regioni poco rappresentative dello spazio latente, il decoder può produrre immagini distorte o poco realistiche.
+
+\subsection{Formulazione come Reinforcement Learning}
+
+CFRL utilizza un'architettura \textit{Actor-Critic} basata su Deep Deterministic Policy Gradient (DDPG), adattata a un problema con azioni continue e orizzonte temporale unitario.
+
+Lo stato è definito da
+\[
+s=(z,y_M,y_T),
+\]
+dove $z=E(x)$ è la rappresentazione originale, $y_M=f(x)$ contiene le probabilità predette dal classificatore e $y_T$ rappresenta il target desiderato, codificato tramite un vettore one-hot.
+
+L'azione coincide con il vettore latente controfattuale:
+\[
+a=z_{CF}.
+\]
+
+L'Actor è una rete neurale parametrizzata da $\theta$ che definisce una politica deterministica:
+\[
+\boxed{
+z_{CF}=\mu_\theta(z,y_M,y_T).
+}
+\]
+
+Il controfattuale viene decodificato e valutato dal classificatore:
+\[
+z_{CF}
+\xrightarrow{D}
+x_{CF}
+\xrightarrow{f}
+f(x_{CF}).
+\]
+
+La ricompensa misura quanto il controfattuale soddisfa il target. Una possibile scelta è la reward binaria:
+\[
+R(x_{CF},y_T)
+=
+\mathbb{I}\left\{
+\arg\max_k f_k(x_{CF})=y_T
+\right\}.
+\]
+
+Nel nostro progetto utilizziamo invece una reward continua:
+\[
+\boxed{
+R(x_{CF},y_T)=f_{y_T}(x_{CF}),
+}
+\]
+corrispondente alla probabilità che il classificatore assegna alla classe desiderata.
+
+Questa scelta fornisce un segnale graduale anche quando il controfattuale non ha ancora raggiunto il target.
+
+Poiché ogni episodio consiste in un'unica azione seguita dalla reward, CFRL può essere interpretato come un \textit{contextual bandit} con azioni continue. Non esistono ricompense future da considerare e quindi
+\[
+Q(s,a)=\mathbb{E}[R\mid s,a].
+\]
+
+\subsection{Apprendimento del Critic}
+
+Il Critic è una rete neurale $Q_\phi(s,a)$ che approssima la ricompensa ottenibile scegliendo l'azione $a$ nello stato $s$.
+
+Durante l'esplorazione viene aggiunto rumore all'azione proposta dall'Actor:
+\[
+\widetilde z_{CF}
+=
+\operatorname{clip}
+\left(\mu_\theta(s)+\varepsilon,-1,1\right),
+\]
+dove $\varepsilon$ è un rumore gaussiano.
+
+Il sistema osserva quindi la ricompensa effettiva
+\[
+r=R(D(\widetilde z_{CF}),y_T)
+\]
+e memorizza l'esperienza in un \textit{replay buffer}.
+
+Il Critic viene addestrato tramite una loss quadratica:
+\[
+\boxed{
+\mathcal L_Q(\phi)=
+\frac{1}{B}\sum_{i=1}^{B}
+\left[
+Q_\phi(s_i,\widetilde z_{CF,i})-r_i
+\right]^2.
+}
+\]
+
+Il suo compito è quindi approssimare la relazione tra azioni latenti e reward del classificatore.
+
+\subsection{Apprendimento dell'Actor}
+
+L'Actor deve produrre azioni che massimizzino la reward prevista dal Critic. Il relativo termine della funzione obiettivo è
+\[
+\mathcal L_{\mathrm{reward}}(\theta)
+=
+-\frac{1}{B}\sum_{i=1}^{B}
+Q_\phi\left(s_i,\mu_\theta(s_i)\right).
+\]
+
+Il gradiente rispetto ai parametri dell'Actor si ottiene applicando la regola della catena:
+\[
+\nabla_\theta\mathcal L_{\mathrm{reward}}
+=
+-\frac{1}{B}\sum_{i=1}^{B}
+\left.
+\nabla_a Q_\phi(s_i,a)
+\right|_{a=\mu_\theta(s_i)}
+\nabla_\theta\mu_\theta(s_i).
+\]
+
+Il punto fondamentale è che \textbf{non è necessario differenziare il classificatore originale}. La ResNet50 viene interrogata per ottenere le reward, mentre il Critic, essendo differenziabile, fornisce il gradiente utilizzato per aggiornare l'Actor.
+
+Questa caratteristica rende CFRL un metodo \textit{model-agnostic}, applicabile anche a classificatori accessibili soltanto attraverso le loro predizioni.
+
+\subsection{Regolarizzazione e funzione obiettivo}
+
+Massimizzare soltanto la reward potrebbe portare alla generazione di immagini molto diverse dall'originale. CFRL introduce quindi due termini di regolarizzazione.
+
+La \textbf{sparsity loss} penalizza la distanza tra osservazione originale e controfattuale, utilizzando una distanza L1 nello spazio delle immagini:
+\[
+\mathcal L_s
+=
+\frac{1}{B}\sum_{i=1}^{B}
+\frac{1}{3HW}
+\left\|x_i-x_{CF,i}\right\|_1.
+\]
+
+Questa penalizzazione favorisce modifiche contenute, senza garantire necessariamente che siano concentrate in pochi pixel.
+
+La \textbf{consistency loss} cerca invece di mantenere il controfattuale coerente con la rappresentazione del VAE. Idealmente, un vettore latente dovrebbe rimanere stabile dopo un ciclo di decodifica e ricodifica:
+\[
+E(D(z_{CF}))\approx z_{CF}.
+\]
+
+Nel nostro progetto utilizziamo una penalizzazione quadratica media:
+\[
+\mathcal L_c
+=
+\frac{1}{Bd_z}
+\sum_{i=1}^{B}
+\left\|
+E(D(z_{CF,i}))-z_{CF,i}
+\right\|_2^2.
+\]
+
+La funzione obiettivo completa dell'Actor è quindi
+\[
+\boxed{
+\mathcal L_{\mathrm{Actor}}(\theta)
+=
+-\mathbb E_s
+\left[
+Q_\phi(s,\mu_\theta(s))
+\right]
++
+\lambda_s\mathcal L_s
++
+\lambda_c\mathcal L_c.
+}
+\]
+
+I coefficienti $\lambda_s$ e $\lambda_c$ controllano rispettivamente il peso della somiglianza all'originale e della consistenza latente rispetto alla massimizzazione della reward.
+
+La consistenza non garantisce da sola il realismo visivo, così come la sparsità non garantisce la validità del controfattuale: è necessario bilanciare i diversi obiettivi.
+
+\subsection{Collasso del condizionamento sul target}
+
+Un problema possibile è che l'Actor impari a ignorare la classe target, producendo controfattuali simili indipendentemente da $y_T$.
+
+Questo fenomeno è particolarmente interessante nel nostro caso binario. Supponiamo che il target sia campionato uniformemente:
+\[
+P(Y_T=0)=P(Y_T=1)=\frac12.
+\]
+
+Se l'Actor produce un controfattuale indipendente dal target, la reward attesa rispetto a $Y_T$ è
+\[
+\begin{aligned}
+\mathbb E_{Y_T}[R\mid x_{CF}]
+&=
+\frac12 f_0(x_{CF})
++\frac12 f_1(x_{CF})\\
+&=
+\frac12,
+\end{aligned}
+\]
+poiché $f_0(x_{CF})+f_1(x_{CF})=1$.
+
+Pertanto, \textbf{una reward media vicina a $0.5$ non implica che l'Actor abbia imparato a generare controfattuali corretti}: potrebbe semplicemente ignorare il target e generare immagini appartenenti quasi sempre alla stessa classe.
+
+Per diagnosticare questo fenomeno è importante valutare separatamente la validity per ogni target e misurare quanto cambia l'output dell'Actor mantenendo fisso l'input e modificando soltanto $y_T$.
+
+\subsection{Considerazioni finali}
+
+CFRL apprende una funzione di generazione controfattuale condizionata:
+\[
+\boxed{
+x_{CF}
+=
+D\left(
+\mu_\theta(E(x),f(x),y_T)
+\right).
+}
+\]
+
+Il Critic approssima la reward del classificatore e guida l'Actor verso azioni che raggiungono il target, mentre le regolarizzazioni cercano di preservare somiglianza e consistenza.
+
+Il successo del metodo dipende quindi dalla qualità dell'approssimazione del Critic, dalla capacità dell'Actor di utilizzare il target, dalla calibrazione delle penalizzazioni e dalle proprietà dello spazio latente del modello generativo.
+
+
+
+
+
+
 
 \section{Esperimenti e risultati}
 \textit{Da completare: impostazione sperimentale, tabelle e osservazioni.}
