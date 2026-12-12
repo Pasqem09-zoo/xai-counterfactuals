@@ -1,29 +1,35 @@
 
-"""
-Dataset loading and preprocessing for real/fake face classification.
+"""Dataset loading and preprocessing for real/fake face classification.
+
+This module loads images from the project dataset and creates
+training, validation and test sets.
+
+Functions:
+- get_transforms: resize, normalize and optionally augment images.
+- get_dataloaders: split the dataset and create PyTorch DataLoaders.
 """
 
-import torch
-from torch.utils.data import DataLoader, Subset
 from sklearn.model_selection import train_test_split
+from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 
-from src.config import DATA_DIR, IMAGE_SIZE, BATCH_SIZE, RANDOM_SEED
-
+from src.config import DATA_DIR, IMAGE_SIZE, BATCH_SIZE, RANDOM_SEED, CLASS_NAMES
 
 
 def get_transforms(training=False):
-    """Image preprocessing with optional data augmentation."""
+    """Define image preprocessing and optional training augmentation.
+
+    All images are resized to IMAGE_SIZE and normalized using
+    ImageNet mean and standard deviation.
+    Random horizontal flipping is applied only during training.
+    """
 
     transformations = [
         transforms.Resize((IMAGE_SIZE, IMAGE_SIZE))
     ]
 
-    # Apply augmentation only during training
     if training:
-        transformations.append(
-            transforms.RandomHorizontalFlip(p=0.5)
-        )
+        transformations.append(transforms.RandomHorizontalFlip(p=0.5))
 
     transformations.extend([
         transforms.ToTensor(),
@@ -36,40 +42,50 @@ def get_transforms(training=False):
     return transforms.Compose(transformations)
 
 
-
-
 def get_dataloaders():
-    """Load the dataset, split it into training, validation, and test sets, and return DataLoaders for each set.
-    With train_test_split from sklearn.model_selection, we can stratify the split based on the class labels; so that the proportion of real and fake images is maintained in each subset."""
+    """Load the dataset and create stratified training, validation and test sets.
 
-    # Dataset with augmentation for training
+    The dataset is divided into 70% training, 15% validation and
+    15% test data. Stratification preserves the class proportions
+    in all three subsets.
+
+    Training images use data augmentation, while validation and
+    test images use only resizing and normalization.
+
+    Returns:
+        train_loader, val_loader, test_loader
+    """
+
     dataset_train = datasets.ImageFolder(
         root=DATA_DIR,
         transform=get_transforms(training=True)
     )
 
-    # Dataset without augmentation for validation and test
     dataset_eval = datasets.ImageFolder(
         root=DATA_DIR,
         transform=get_transforms(training=False)
     )
 
-    # Image indices and corresponding class labels
+    # Check that class labels follow the expected order.
+    if dataset_eval.classes != CLASS_NAMES:
+        raise ValueError(
+            f"Unexpected class order: {dataset_eval.classes}"
+        )
+
     indices = list(range(len(dataset_eval)))
     labels = dataset_eval.targets
 
-    # First split: 70% training, 30% remaining
+    # First split: 70% training and 30% remaining.
     train_idx, temp_idx = train_test_split(
         indices,
         test_size=0.30,
-        stratify=labels,            # Stratify the split based on class labels to maintain the proportion of real and fake images in each subset.
+        stratify=labels,
         random_state=RANDOM_SEED
     )
 
-    # Labels of the remaining 30%
+    # Second split: 15% validation and 15% test.
     temp_labels = [labels[i] for i in temp_idx]
 
-    # Second split: 15% validation, 15% test
     val_idx, test_idx = train_test_split(
         temp_idx,
         test_size=0.50,
@@ -77,12 +93,10 @@ def get_dataloaders():
         random_state=RANDOM_SEED
     )
 
-    # Create dataset subsets
     train_set = Subset(dataset_train, train_idx)
     val_set = Subset(dataset_eval, val_idx)
     test_set = Subset(dataset_eval, test_idx)
 
-    # Create DataLoaders
     train_loader = DataLoader(
         train_set,
         batch_size=BATCH_SIZE,
@@ -102,13 +116,3 @@ def get_dataloaders():
     )
 
     return train_loader, val_loader, test_loader
-
-
-
-if __name__ == "__main__":
-
-    train_loader, val_loader, test_loader = get_dataloaders()
-
-    print(f"Training images: {len(train_loader.dataset)}")
-    print(f"Validation images: {len(val_loader.dataset)}")
-    print(f"Test images: {len(test_loader.dataset)}")
