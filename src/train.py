@@ -1,6 +1,21 @@
 
-"""
-Training ResNet18 for real/fake image classification.
+"""Training procedure for the ResNet50 real/fake classifier.
+
+The model starts from ImageNet pretrained weights and is fine-tuned
+on the real/fake face dataset.
+
+Training includes:
+- Cross-entropy loss and AdamW optimizer.
+- Learning rate scheduling based on validation loss.
+- Early stopping to prevent unnecessary training.
+- Best checkpoint selection based on validation loss.
+- Weights & Biases logging.
+- Final evaluation on the independent test set.
+
+Functions:
+- evaluate_model: compute average loss and accuracy on a dataset.
+- main: initialize the experiment, train the model and evaluate
+  the best checkpoint.
 """
 
 import random
@@ -16,7 +31,6 @@ from src.config import (
     NUM_EPOCHS,
     LEARNING_RATE,
     WEIGHT_DECAY,
-    CHECKPOINT_DIR,
     CHECKPOINT_PATH,
     SCHEDULER_MODE,
     SCHEDULER_FACTOR,
@@ -24,26 +38,51 @@ from src.config import (
     SCHEDULER_THRESHOLD,
     SCHEDULER_THRESHOLD_MODE,
     SCHEDULER_MIN_LR,
-    EARLY_STOPPING_PATIENCE
+    EARLY_STOPPING_PATIENCE,
 )
 from src.dataset import get_dataloaders
-from src.models import *
+from src.models import ResNet50Classifier
 from src.utils import (
     init_wandb,
     log_epoch,
     finish_wandb,
     get_scheduler,
-    EarlyStopping
+    EarlyStopping,
 )
 
 
+def evaluate_model(model, data_loader, criterion):
+    """Compute average loss and accuracy on a validation or test set."""
+
+    model.eval()
+
+    total_loss = 0.0
+    total_correct = 0
+    total_images = 0
+
+    with torch.no_grad():
+        for images, labels in data_loader:
+            images = images.to(DEVICE)
+            labels = labels.to(DEVICE)
+
+            outputs = model(images)
+            loss = criterion(outputs, labels)
+
+            batch_size = labels.size(0)
+            total_loss += loss.item() * batch_size
+            total_correct += (outputs.argmax(dim=1) == labels).sum().item()
+            total_images += batch_size
+
+    average_loss = total_loss / total_images
+    accuracy = total_correct / total_images
+
+    return average_loss, accuracy
+
+
 def main():
+    """Train ResNet50, save the best checkpoint and evaluate on test data."""
 
-    # ========================================================
-    # INITIALIZATION
-    # ========================================================
-
-    # Set random seeds
+    # Reproducibility
     random.seed(RANDOM_SEED)
     np.random.seed(RANDOM_SEED)
     torch.manual_seed(RANDOM_SEED)
@@ -51,23 +90,17 @@ def main():
     # Load dataset
     train_loader, val_loader, test_loader = get_dataloaders()
 
-    # Load pretrained ResNet18 (full fine-tuning)
-    model = ResNet50Classifier().to(DEVICE)     # ResNet50Classifier().to(DEVICE)  ResNet18Classifier().to(DEVICE)
+    # Initialize model
+    model = ResNet50Classifier(pretrained=True).to(DEVICE)
 
-    for parameter in model.parameters():
-        parameter.requires_grad = True
-
-    # Loss function
     criterion = nn.CrossEntropyLoss()
 
-    # Optimizer
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=LEARNING_RATE,
-        weight_decay=WEIGHT_DECAY
+        weight_decay=WEIGHT_DECAY,
     )
 
-    # Learning rate scheduler
     scheduler = get_scheduler(
         optimizer,
         mode=SCHEDULER_MODE,
@@ -75,47 +108,36 @@ def main():
         patience=SCHEDULER_PATIENCE,
         threshold=SCHEDULER_THRESHOLD,
         threshold_mode=SCHEDULER_THRESHOLD_MODE,
-        min_lr=SCHEDULER_MIN_LR
+        min_lr=SCHEDULER_MIN_LR,
     )
 
-    # Early stopping
     early_stopping = EarlyStopping(
         patience=EARLY_STOPPING_PATIENCE
     )
 
-    # Print training configuration
+    # Print model configuration
     trainable_params = sum(
-        p.numel() for p in model.parameters()
-        if p.requires_grad
+        p.numel() for p in model.parameters() if p.requires_grad
     )
 
-    optimizer_params = sum(
-        p.numel()
-        for group in optimizer.param_groups
-        for p in group["params"]
-    )
-
-    print("Trainable parameters:", trainable_params)
-    print("Optimizer parameters:", optimizer_params)
-    print("Optimizer:", type(optimizer).__name__)
-    print("Learning rate:", optimizer.param_groups[0]["lr"])
-    print("Weight decay:", optimizer.param_groups[0]["weight_decay"])
+    print("Device:", DEVICE)
+    print("Model: ResNet50")
+    print(f"Trainable parameters: {trainable_params:,}")
+    print("Optimizer: AdamW")
+    print("Learning rate:", LEARNING_RATE)
+    print("Weight decay:", WEIGHT_DECAY)
 
     # Prepare checkpoint directory
-    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    CHECKPOINT_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-    # Initialize W&B
+    # Initialize Weights & Biases
     run = init_wandb(
         train_size=len(train_loader.dataset),
-        val_size=len(val_loader.dataset)
+        val_size=len(val_loader.dataset),
     )
 
-    # ========================================================
-    # TRAINING LOOP
-    # ========================================================
-
+    # Training loop
     for epoch in range(NUM_EPOCHS):
-
         epoch_start = time.perf_counter()
         model.train()
 
@@ -124,7 +146,6 @@ def main():
         train_total = 0
 
         for images, labels in train_loader:
-
             images = images.to(DEVICE)
             labels = labels.to(DEVICE)
 
@@ -135,7 +156,7 @@ def main():
             loss.backward()
             optimizer.step()
 
-            # Training statistics
+            # Update training statistics
             batch_size = labels.size(0)
             train_loss += loss.item() * batch_size
             train_correct += (outputs.argmax(dim=1) == labels).sum().item()
@@ -144,45 +165,15 @@ def main():
         train_loss /= train_total
         train_accuracy = train_correct / train_total
 
-        # ====================================================
-        # VALIDATION
-        # ====================================================
-
-        model.eval()
-
-        val_loss = 0.0
-        val_correct = 0
-        val_total = 0
-
-        with torch.no_grad():
-
-            for images, labels in val_loader:
-
-                images = images.to(DEVICE)
-                labels = labels.to(DEVICE)
-
-                outputs = model(images)
-                loss = criterion(outputs, labels)
-
-                # Validation statistics
-                batch_size = labels.size(0)
-                val_loss += loss.item() * batch_size
-                val_correct += (outputs.argmax(dim=1) == labels).sum().item()
-                val_total += batch_size
-
-        val_loss /= val_total
-        val_accuracy = val_correct / val_total
+        # Validation
+        val_loss, val_accuracy = evaluate_model(
+            model, val_loader, criterion
+        )
 
         epoch_time = time.perf_counter() - epoch_start
-
-        # ====================================================
-        # LOGGING AND RESULTS
-        # ====================================================
-
-        # Learning rate used during this epoch
         current_lr = optimizer.param_groups[0]["lr"]
 
-        # Log metrics to W&B
+        # Log epoch results
         log_epoch(
             run,
             epoch=epoch + 1,
@@ -190,10 +181,9 @@ def main():
             train_acc=train_accuracy,
             val_loss=val_loss,
             val_acc=val_accuracy,
-            learning_rate=current_lr
+            learning_rate=current_lr,
         )
 
-        # Print epoch results
         print(
             f"Epoch [{epoch + 1}/{NUM_EPOCHS}] | "
             f"Train Loss: {train_loss:.4f} | "
@@ -203,27 +193,18 @@ def main():
             f"Time: {epoch_time:.1f}s"
         )
 
-        # ====================================================
-        # CHECKPOINT, SCHEDULER AND EARLY STOPPING
-        # ====================================================
-
-        # Check validation loss improvement
+        # Save the best model based on validation loss
         improved, should_stop = early_stopping.step(val_loss)
 
-        # Save best model
         if improved:
-            torch.save(
-                model.state_dict(),
-                CHECKPOINT_PATH
-            )
+            torch.save(model.state_dict(), CHECKPOINT_PATH)
 
-        # Update learning rate for the next epoch
+        # Update learning rate
         scheduler.step(val_loss)
         new_lr = optimizer.param_groups[0]["lr"]
 
         print(f"Learning rate: {current_lr:.2e} -> {new_lr:.2e}")
 
-        # Stop training if validation loss has not improved
         if should_stop:
             print(f"Early stopping at epoch {epoch + 1}")
             break
@@ -231,49 +212,24 @@ def main():
     print("\nTraining completed.")
     print("Best validation loss:", early_stopping.best_loss)
 
-    # ========================================================
-    # FINAL TEST EVALUATION
-    # ========================================================
-
-    # Load the best model selected on validation loss
+    # Load the best checkpoint
     model.load_state_dict(
         torch.load(
             CHECKPOINT_PATH,
             map_location=DEVICE,
-            weights_only=True
+            weights_only=True,
         )
     )
 
-    model.eval()
-
-    test_loss = 0.0
-    test_correct = 0
-    test_total = 0
-
-    with torch.no_grad():
-
-        for images, labels in test_loader:
-
-            images = images.to(DEVICE)
-            labels = labels.to(DEVICE)
-
-            outputs = model(images)
-            loss = criterion(outputs, labels)
-
-            # Test statistics
-            batch_size = labels.size(0)
-            test_loss += loss.item() * batch_size
-            test_correct += (outputs.argmax(dim=1) == labels).sum().item()
-            test_total += batch_size
-
-    test_loss /= test_total
-    test_accuracy = test_correct / test_total
+    # Final test evaluation
+    test_loss, test_accuracy = evaluate_model(
+        model, test_loader, criterion
+    )
 
     print("\nFinal test results (best checkpoint):")
     print(f"Test Loss: {test_loss:.4f}")
     print(f"Test Accuracy: {test_accuracy:.4f}")
 
-    # Finish W&B run
     finish_wandb(run)
 
 

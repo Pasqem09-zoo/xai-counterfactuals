@@ -12,6 +12,7 @@ DATA_DIR = BASE_DIR / "data"                                        # Dataset or
 CHECKPOINT_DIR = BASE_DIR / "checkpoints"                           # Pesi dei modelli addestrati.
 RESULTS_DIR = BASE_DIR / "results"                                  # Metriche, immagini e risultati.
 CHECKPOINT_NAME = "resnet50_exp10_scheduler_earlystop.pth"          # Checkpoint scelto della ResNet50.
+CHECKPOINT_PATH = CHECKPOINT_DIR / CHECKPOINT_NAME
 
 
 
