@@ -8,11 +8,14 @@ Functions:
 - target_probability_reward: reward based on target class probability.
 - get_cfrl_reward: select the reward function.
 - latent_consistency_loss: measure differences between latent representations.
+- print_evaluation_report: display evaluation metrics in a readable format.
 """
 
 import numpy as np
 
 from alibi.explainers.cfrl_base import get_classification_reward
+from src.config import CLASS_NAMES
+
 
 
 def target_probability_reward(Y_pred, Y_t):
@@ -35,23 +38,46 @@ def target_probability_reward(Y_pred, Y_t):
     return np.sum(Y_pred * Y_t, axis=1)
 
 
-def get_cfrl_reward(reward_type):
-    """Return the reward function selected in the project configuration.
 
-    Available rewards:
-    - binary: Alibi classification reward.
-    - target_probability: predicted probability of the target class.
-    """
+def capped_target_probability_reward(Y_pred, Y_t, threshold=0.70):
+    """Continuous reward capped when target probability reaches threshold."""
 
-    reward_functions = {
-        "binary": get_classification_reward,
-        "target_probability": target_probability_reward,
-    }
+    Y_pred = np.asarray(Y_pred, dtype=np.float32)
+    Y_t = np.asarray(Y_t, dtype=np.float32)
 
-    if reward_type not in reward_functions:
-        raise ValueError(f"Unknown CFRL reward: {reward_type}")
+    if Y_pred.ndim != 2 or Y_pred.shape != Y_t.shape:
+        raise ValueError("Invalid prediction or target shape.")
 
-    return reward_functions[reward_type]
+    if not 0 < threshold <= 1:
+        raise ValueError("Threshold must be between 0 and 1.")
+
+    target_probability = np.sum(Y_pred * Y_t, axis=1)
+
+    return np.minimum(target_probability / threshold, 1.0)
+
+
+
+def get_cfrl_reward(reward_type, target_probability_threshold=0.60):
+    """Select the reward function for CFRL."""
+
+    if reward_type == "binary":
+        return get_classification_reward
+
+    if reward_type == "target_probability":
+        return target_probability_reward
+
+    if reward_type == "capped_target_probability":
+
+        def reward(Y_pred, Y_t):
+            return capped_target_probability_reward(
+                Y_pred, Y_t, target_probability_threshold
+            )
+
+        reward.__name__ = "capped_target_probability_reward"
+        return reward
+
+    raise ValueError(f"Unknown CFRL reward: {reward_type}")
+
 
 
 def latent_consistency_loss(Z_cf_pred, Z_cf_tgt):
@@ -68,3 +94,76 @@ def latent_consistency_loss(Z_cf_pred, Z_cf_tgt):
     return {
         "consistency_loss": ((Z_cf_pred - Z_cf_tgt) ** 2).mean()
     }
+
+
+
+def print_evaluation_report(metrics):
+    """Print evaluation metrics with their ideal and worst reference values."""
+
+    print("\n" + "=" * 72)
+    print("CFRL COUNTERFACTUAL EVALUATION")
+    print("=" * 72)
+
+    print(f"Number of samples: {metrics['n_samples']}")
+
+    # Overall evaluation metrics
+    print("\nOVERALL METRICS")
+    print("-" * 72)
+    print(f"{'Metric':<29}{'Value':>12}{'Best':>12}{'Worst':>12}")
+    print("-" * 72)
+
+    rows = [
+        ("Validity", f"{metrics['validity']:.2%}", "100%", "0%"),
+        ("Target confidence", f"{metrics['target_confidence']:.2%}", "100%", "0%"),
+        ("Pixel L1", f"{metrics['pixel_l1']:.4f}", "0", "1"),
+        ("Pixel RMSE", f"{metrics['pixel_rmse']:.4f}", "0", "1"),
+        ("Changed pixel fraction", f"{metrics['changed_pixel_fraction']:.2%}", "0%", "100%"),
+        (
+            "Pixel L1 (valid only)",
+            f"{metrics['pixel_l1_valid_only']:.4f}"
+            if metrics["pixel_l1_valid_only"] is not None else "N/A",
+            "0",
+            "1",
+        ),
+    ]
+
+    for name, value, best, worst in rows:
+        print(f"{name:<29}{value:>12}{best:>12}{worst:>12}")
+
+    # Class-specific evaluation
+    print("\nCLASS-SPECIFIC RESULTS")
+    print("-" * 72)
+    print(f"{'Target':<15}{'Samples':>12}{'Validity':>15}{'Confidence':>15}")
+    print("-" * 72)
+
+    for class_name in CLASS_NAMES:
+        n = metrics.get(f"n_target_{class_name}", 0)
+        validity = metrics.get(f"validity_target_{class_name}")
+        confidence = metrics.get(f"target_confidence_{class_name}")
+
+        validity_text = f"{validity:.2%}" if validity is not None else "N/A"
+        confidence_text = f"{confidence:.2%}" if confidence is not None else "N/A"
+
+        print(
+            f"{class_name:<15}{n:>12}"
+            f"{validity_text:>15}{confidence_text:>15}"
+        )
+
+    # Evaluation settings
+    print("\nEVALUATION SETTINGS")
+    print("-" * 72)
+    print(f"Pixel threshold: {metrics['pixel_threshold']:.3f}")
+
+    # Metric descriptions
+    print("\nMETRIC INTERPRETATION")
+    print("-" * 72)
+    print("Validity: percentage of counterfactuals reaching the target class.")
+    print("Target confidence: average probability assigned to the target class.")
+    print("Pixel L1: average absolute difference between original and CF images.")
+    print("Pixel RMSE: root mean squared difference between the images.")
+    print("Changed pixel fraction: percentage of pixels changed beyond the threshold.")
+    print("Pixel L1 (valid only): pixel L1 calculated on valid counterfactuals.")
+
+    print("\nReference values are theoretical bounds, not quality thresholds.")
+    print("Lower pixel differences are desirable, provided validity is maintained.")
+    print("=" * 72)

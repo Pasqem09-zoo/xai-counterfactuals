@@ -63,18 +63,19 @@ VAE_MODEL_NAME = "stabilityai/sd-vae-ft-mse"                                    
 VAE_LATENT_SHAPE = (4, 28, 28)                                                      # Forma della rappresentazione latente.
 VAE_LATENT_DIM = 4 * 28 * 28                                                        # Dimensione del vettore latente: 3136.
 VAE_AUDIT_BATCH_SIZE = 8                                                            # Batch per controlli VAE nel notebook.
-CFRL_BUNDLE_DIR = BASE_DIR / "cfrl_transfer_20261130"                               # Bundle attuale; TODO: automatizzarne la creazione.
-
-
+CFRL_BUNDLE_DIR = BASE_DIR / "cfrl_transfer_20261130"                                                              # Bundle attuale.
+CFRL_TRAINING_LATENTS_PATH = RESULTS_DIR / "cfrl_training_latents.npz"
 
 # ------------------------------
 # CFRL
 CFRL_COEFF_SPARSITY = 7.5                       # Peso della distanza tra originale e counterfactual.
 CFRL_COEFF_CONSISTENCY = 10.0                   # Peso della consistenza latente (0 = disattivata).
 CFRL_REWARD_TYPE = "target_probability"         # Reward: probabilita predetta della classe target.
+# CFRL_REWARD_TYPE = "capped_target_probability"
+CFRL_TARGET_PROBABILITY_THRESHOLD = None        # None to use target_probability as reward.
 
 # training
-CFRL_TRAIN_STEPS = 20000                        # Step della run attuale; 600 per futuri test rapidi.
+CFRL_TRAIN_STEPS = 30000                        # Step della run attuale; 600 per futuri test rapidi.
 CFRL_TRAIN_BATCH_SIZE = 8                       # Transizioni usate per aggiornamento.
 CFRL_TRAIN_BUFFER_SIZE = 256                    # Capacita del replay buffer in batch.
 CFRL_EXPLORATION_STEPS = 100                    # Step iniziali di esplorazione.
@@ -84,9 +85,9 @@ CFRL_NUM_WORKERS = 0                            # Worker del caricamento dati Al
 # Evaluation
 CFRL_VAL_FRACTION = 0.10                        # Frazione esclusa dal training per la validazione.
 CFRL_VAL_EVAL_SAMPLES = 256                     # Immagini valutate al termine della run.
-CFRL_EVAL_SAMPLES = 8                           # Esempi mostrati nella griglia visuale.
+CFRL_EVAL_SAMPLES = 16                          # Esempi mostrati nella griglia visuale.
 CFRL_EVAL_PIXEL_THRESHOLD = 0.05                # Soglia di variazione per considerare modificato un pixel.
-
+CFRL_COLOR_HIST_SAMPLES = 100
 CFRL_LOG_EVERY = 10                             # Frequenza dei log JSONL e W&B (aggiornamenti).
 CFRL_PRINT_EVERY = 100                          # Frequenza delle stampe di riepilogo sul terminale.
 
@@ -94,4 +95,4 @@ CFRL_PRINT_EVERY = 100                          # Frequenza delle stampe di riep
 WANDB_PROJECT = "xai-counterfactuals"           
 CFRL_WANDB_GROUP = "CFRL"                       # Gruppo W&B per confrontare esperimenti.
 CFRL_USE_WANDB = True                           
-CFRL_RUN_NAME = "cfrl_spars15cons10_15k_exp01"
+CFRL_RUN_NAME = "cfrl_spars7cons10_32k_exp01"
