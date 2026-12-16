@@ -167,67 +167,82 @@ The evaluation reuses the trained ResNet50 and CFRL Actor without additional tra
 
 
 
-
 <details>
 <summary><b>Project structure</b></summary>
 
 ```text
 .
-├── cfrl_transfer_20261130/        
-│   ├── checkpoints/
-│   │   └── resnet50_exp10_scheduler_earlystop.pth
-│   ├── data/
-│   │   └── cfrl_train/
-│   │       ├── fake/
-│   │       └── real/
-│   ├── results/
-│   │   └── cfrl_training_latents.npz
-│   └── manifest.csv
-│
-├── checkpoints/                   # Model checkpoints
+├── checkpoints/                   # Generated model checkpoints
 │   ├── resnet50_exp10_scheduler_earlystop.pth
 │   └── <run_name>/                 # CFRL training outputs
 │       ├── actor.pth
-│       └── ...
+│       ├── critic.pth
+│       ├── run_config.json
+│       ├── split_indices.npz
+│       └── losses.jsonl
 │
-├── data/                           
-│   ├── adm_ffhq_256/               # ADM-generated face images
+├── data/                          # Datasets, not tracked by Git
+│   ├── adm_ffhq_256/               # ADM-generated faces (optional)
 │   ├── fake/                       # StyleGAN2-generated faces
 │   └── real/                       # Real FFHQ faces
 │
-├── results/                        # Experimental results
-│   ├── cfrl_training_latents.npz   # Prepared CFRL latent representations
-│   └── cfrl_evaluation/            # Evaluation metrics and visualizations
+├── docs/
+│   └── figures/                    # Figures displayed in the README
+│       ├── counterfactual_examples.png
+│       ├── cielab_color_distribution.png
+│       └── adm_counterfactual_examples.png
 │
-├── src/                            
-│   │
-│   ├── cfrl/                       
+├── results/                        # Generated experimental results
+│   ├── cfrl_training_latents.npz
+│   └── cfrl_evaluation/
+│       └── <run_name>/
+│           ├── counterfactuals.npz
+│           ├── evaluation_report.txt
+│           ├── metrics.json
+│           ├── examples.png
+│           ├── color_histogram_2d_lab.png
+│           ├── color_histogram_3d_lab.png
+│           └── perceptual_evaluation/
+│               ├── perceptual_summary.txt
+│               ├── perceptual_metrics.json
+│               └── perceptual_metrics_per_image.npz
+│
+├── src/
+│   ├── __init__.py
+│   ├── cfrl/
+│   │   ├── __init__.py
 │   │   ├── data.py                 # CFRL dataset loading
 │   │   ├── evaluate.py             # Counterfactual evaluation
+│   │   ├── evaluate_perceptual.py  # SSIM and LPIPS evaluation
 │   │   ├── generalization.py       # Cross-generator evaluation
-│   │   ├── models.py               # Actor-Critic and VAE architecture
+│   │   ├── models.py               # VAE and latent normalization
 │   │   ├── predictor.py            # Classifier prediction interface
-│   │   ├── prepare_data.py         # VAE audit and latent preprocessing
+│   │   ├── prepare_data.py         # VAE audit and data preparation
 │   │   ├── train.py                # CFRL training pipeline
 │   │   └── utils.py                # CFRL utility functions
 │   │
-│   ├── config.py                   # Project configuration
+│   ├── config.py                   # Centralized configuration
 │   ├── dataset.py                  # Dataset loading and preprocessing
-│   ├── models.py                   # ResNet50 architecture
+│   ├── models.py                   # ResNet architectures
 │   ├── train.py                    # ResNet50 training pipeline
-│   └── utils.py                    # General utility functions
+│   └── utils.py                    # Training and logging utilities
 │
-├── wandb/                          # Weights & Biases logs
+├── cfrl_transfer_20261130/         # Optional private transfer bundle
+├── wandb/                          # Local experiment logs
 │
 ├── download_adm.py                 # ADM-FFHQ dataset download script
 ├── main.py                         # CFRL training entry point
-│
 ├── requirements.txt                # Main dependencies
-├── requirements-alibi.txt          # Alibi-specific dependencies
-│
+├── requirements-alibi.txt          # CFRL and perceptual evaluation dependencies
 ├── .gitignore
 └── README.md
 ```
+
+Datasets, model checkpoints, generated results, transfer bundles
+and local experiment logs are excluded from Git.
+The directory `docs/figures/` contains the selected figures
+included in the repository for documentation purposes.
+
 </details>
 
 ## Problem Statement
@@ -646,7 +661,7 @@ All experiments were tracked using **Weights & Biases (W&B).** Training configur
 
 ## 6.2 Dataset and Data Preparation
 
-- **Dataset:** FFHQ real images and StyleGAN2-generated fake images [[4]](#ref-1) [[5]](#ref-1)
+- **Dataset:** FFHQ real images and StyleGAN2-generated fake images (10000) [[4]](#ref-1) [[5]](#ref-1)
 - **Classes:** fake (0), real (1)
 - **Image resolution:** 224 × 224 RGB
 - **ResNet50 split:** stratified 70/15/15 (training, validation, test)
@@ -705,23 +720,8 @@ Accuracy=\frac{1}{N}\sum_{i=1}^{N}
 \mathbb{1}(\hat{y}_i=y_i)
 $$
 
-## 7.2 Cross-Generator Classification Metrics
 
-In the ADM-FFHQ experiment, all images belong to the fake class. The classifier is evaluated using the following indicators.
-
-**Fake Detection Rate (FDR)** measures the proportion of fake images correctly classified as fake:
-
-$$
-FDR=\frac{N_{\text{predicted fake}}}{N}
-$$
-
-**False Negative Rate (FNR)** measures the proportion of fake images incorrectly classified as real:
-
-$$
-FNR=\frac{N_{\text{predicted real}}}{N}
-$$
-
-## 7.3 Counterfactual Validity
+## 7.2 Counterfactual Validity
 
 Validity measures the proportion of generated counterfactuals successfully classified into the class opposite to the original image's predicted class.
 
@@ -748,7 +748,7 @@ where $\hat{y}_{CF}^{(i)}$ is the class predicted for the generated counterfactu
 
 Validity is also computed separately for fake and real target classes.
 
-## 7.4 Target Confidence
+## 7.3 Target Confidence
 
 Target Confidence measures the average probability assigned by the ResNet50 to the target class across all generated counterfactuals, regardless of whether they are successfully classified into that class.
 
@@ -769,7 +769,7 @@ Wandb:
 - **`train/target_probability`:** overall average target-class probability across both groups
 
 
-## 7.5 Sparsity and Pixel Distances
+## 7.4 Sparsity and Pixel Distances
 
 Pixel-level metrics quantify the visual differences between original images and their counterfactuals. Images are represented with RGB values normalized to $[0,1]$.
 
@@ -798,7 +798,7 @@ $$
 - **Worst:** 1.
 
 
-## 7.6 Structural Similarity Index (SSIM)
+## 7.5 Structural Similarity Index (SSIM)
 
 SSIM is a full-reference metric that measures image similarity
 by comparing **local luminance, contrast and structural
@@ -833,15 +833,29 @@ is not directly captured by pixel-wise distances,** although
 it does not explicitly measure semantic similarity.
 
 
-## 7.7 Learned Perceptual Image Patch Similarity (LPIPS)
+## 7.6 Learned Perceptual Image Patch Similarity (LPIPS)
 
 LPIPS is a full-reference perceptual distance that **compares
 images through feature representations extracted from a
 pretrained convolutional neural network.**
 
-Unlike pixel-based metrics, LPIPS evaluates differences in
-a learned feature space, using weights calibrated according
-to human perceptual judgments.
+1. The original and counterfactual images are independently
+   processed by the same frozen pretrained CNN (AlexNet)
+
+2. Feature maps are extracted from several intermediate layers,
+   capturing visual characteristics at different levels of
+   representation
+
+3. Weighted squared differences between the corresponding
+   feature representations are computed
+
+**AlexNet is used exclusively as a feature extractor** and does
+not generate or modify images.
+Unlike Pixel L1 and RMSE, LPIPS compares images in a learned
+feature space rather than directly comparing RGB intensities.
+A value of zero indicates identical weighted feature
+representations, but does not necessarily imply pixel-wise
+identity. LPIPS values should not be interpreted as percentages.
 
 $$
 LPIPS(x,x') =
@@ -887,7 +901,7 @@ The 2D histograms compare the chromatic distributions of original and counterfac
 - **b\*:** blue-yellow component.
 - **Color intensity:** relative frequency of pixels in each bin (logarithmic scale).
 
-**Sampling and aggregation:** 100 image pairs are randomly selected (seed = 42) from the 256 images in the CFRL validation set, derived from the original training partition. All pixels from the 100 original images are pooled to compute one histogram; the same procedure is applied to the counterfactual images. No average of individual histograms is performed.
+**Sampling and aggregation:** 100 image pairs are randomly selected (seed = 42) from the 256 images in the CFRL validation set. All pixels from the **100 original images are pooled** to compute one histogram; the same procedure is applied to the counterfactual images.
 
 Each histogram uses 64 bins per axis (4096 bins in total) and is independently normalized:
 
@@ -1038,19 +1052,7 @@ an original resolution of 256 × 256 pixels and was resized to
 224 × 224 pixels before inference.
 
 
-## 9.3 Experimental Protocol
-
-Both the trained ResNet50 classifier and the CFRL Actor were evaluated without additional training or fine-tuning.
-
-1. ResNet50 classifies all 700 ADM-generated images
-2. Only images correctly classified as fake are selected for
-  counterfactual generation
-3. CFRL generates counterfactuals targeting the real class
-4. The generated images are evaluated using the same ResNet50
-  classifier and quantitative metrics
-
-
-## 9.4 ResNet50 Results
+## 9.3 ResNet50 Results
 
 | Metric | Value |
 |---|---:|
@@ -1065,7 +1067,7 @@ test set to 55.43% on ADM-generated images, indicating limited
 generalization to the unseen generator.
 
 
-## 9.5 CFRL Generalization Results
+## 9.4 CFRL Generalization Results
 
 Counterfactuals were generated for all 388 ADM images correctly
 classified as fake, using real as the target class.
