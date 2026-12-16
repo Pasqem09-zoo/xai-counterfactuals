@@ -131,11 +131,28 @@ def save_grid(
     max_examples=CFRL_EVAL_SAMPLES,
     examples_per_row=4,
 ):
-    """Save horizontal original / CF / difference comparison grid."""
+    """Save up to max_examples valid examples, followed by up to four failures."""
 
     import math
 
-    count = min(max_examples, len(originals))
+    targets = np.asarray(targets, dtype=np.int64).reshape(-1)
+    predictions = cf_probabilities.argmax(axis=1)
+
+    # Separate valid and invalid counterfactuals.
+    valid_indices = np.flatnonzero(predictions == targets)
+    invalid_indices = np.flatnonzero(predictions != targets)
+
+    # Random but reproducible selection.
+    rng = np.random.default_rng(42)
+    selected_valid = rng.permutation(valid_indices)[:max_examples]
+    selected_invalid = rng.permutation(invalid_indices)[:4]
+
+    # Display valid examples first, followed by failures.
+    selected_indices = np.concatenate([
+        selected_valid,
+        selected_invalid,
+    ])
+    count = len(selected_indices)
 
     if count < 1:
         return
@@ -150,12 +167,10 @@ def save_grid(
         squeeze=False,
     )
 
-    predictions = cf_probabilities.argmax(axis=1)
+    for position, i in enumerate(selected_indices):
 
-    for i in range(count):
-
-        row = i // examples_per_row
-        group = i % examples_per_row
+        row = position // examples_per_row
+        group = position % examples_per_row
         col = group * 3
 
         difference = np.abs(
@@ -306,67 +321,6 @@ def save_color_histogram_2d(originals, counterfactuals, path,
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
-
-
-
-
-
-def save_color_histogram_3d(originals, counterfactuals, path, max_samples=100, bins=20):
-    """Save 3D color histograms in Lab space using the L*, a* and b* channels."""
-
-    count = min(max_samples, len(originals))
-
-    originals = np.asarray(originals[:count], dtype=np.float32)
-    counterfactuals = np.asarray(counterfactuals[:count], dtype=np.float32)
-
-    lab_originals = rgb2lab(originals).reshape(-1, 3)
-    lab_counterfactuals = rgb2lab(counterfactuals).reshape(-1, 3)
-
-    hist_orig, edges = np.histogramdd(lab_originals, bins=bins)
-    hist_cf, _ = np.histogramdd(lab_counterfactuals, bins=edges)
-
-    x_centers = (edges[0][:-1] + edges[0][1:]) / 2
-    y_centers = (edges[1][:-1] + edges[1][1:]) / 2
-    z_centers = (edges[2][:-1] + edges[2][1:]) / 2
-
-    X, Y, Z = np.meshgrid(x_centers, y_centers, z_centers, indexing="ij")
-
-    fig = plt.figure(figsize=(14, 6))
-
-    ax1 = fig.add_subplot(1, 2, 1, projection="3d")
-    mask1 = hist_orig.ravel() > 0
-    ax1.scatter(
-        X.ravel()[mask1],
-        Y.ravel()[mask1],
-        Z.ravel()[mask1],
-        s=np.clip(hist_orig.ravel()[mask1], 1, 30),
-        alpha=0.35,
-    )
-    ax1.set_title("Original images - Lab 3D histogram")
-    ax1.set_xlabel("L*")
-    ax1.set_ylabel("a*")
-    ax1.set_zlabel("b*")
-
-    ax2 = fig.add_subplot(1, 2, 2, projection="3d")
-    mask2 = hist_cf.ravel() > 0
-    ax2.scatter(
-        X.ravel()[mask2],
-        Y.ravel()[mask2],
-        Z.ravel()[mask2],
-        s=np.clip(hist_cf.ravel()[mask2], 1, 30),
-        alpha=0.35,
-    )
-    ax2.set_title("Counterfactual images - Lab 3D histogram")
-    ax2.set_xlabel("L*")
-    ax2.set_ylabel("a*")
-    ax2.set_zlabel("b*")
-
-    fig.tight_layout()
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=120, bbox_inches="tight")
-    plt.close(fig)
-
 
 
 

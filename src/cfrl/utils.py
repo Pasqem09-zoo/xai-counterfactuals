@@ -6,6 +6,7 @@ used by the CFRL algorithm.
 
 Functions:
 - target_probability_reward: reward based on target class probability.
+- capped_target_probability_reward: reward capped at a threshold.
 - get_cfrl_reward: select the reward function.
 - latent_consistency_loss: measure differences between latent representations.
 - print_evaluation_report: display evaluation metrics in a readable format.

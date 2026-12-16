@@ -30,6 +30,7 @@ from src.config import (
     DEVICE,
     VAE_LATENT_DIM,
     CFRL_EVAL_PIXEL_THRESHOLD,
+    CFRL_RUN_NAME,
 )
 
 from src.cfrl.models import (
@@ -53,7 +54,7 @@ from src.cfrl.utils import (
 # CONFIGURATION
 # ============================================================
 
-RUN_NAME = "cfrl_spars7cons10_20k_exp02"
+RUN_NAME = CFRL_RUN_NAME
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 
@@ -65,7 +66,7 @@ RUN_CONFIG_PATH = RUN_DIR / "run_config.json"
 IMAGE_DIR = PROJECT_DIR / "data" / "adm_ffhq_256" / "images"
 
 OUTPUT_DIR = (
-    RESULTS_DIR / "cfrl_evaluation" / "cross_generator_adm"
+    RESULTS_DIR / "cfrl_evaluation" / f"cross_generator_adm_{RUN_NAME}"
 )
 
 RESNET_BATCH_SIZE = 32
@@ -554,9 +555,6 @@ def run_experiment(smoke_test=False):
     run_config = json.loads(
         RUN_CONFIG_PATH.read_text()
     )
-
-    if run_config["steps"] != 20000:
-        raise ValueError("Wrong CFRL checkpoint: expected 20k steps.")
 
     if run_config["run_name"] != RUN_NAME:
         raise ValueError("Run configuration mismatch.")

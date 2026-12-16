@@ -1,29 +1,24 @@
-# Deep Learning
+# Deep learning
 torch==2.14.1
 torchvision==0.29.1
 
 # Data processing
-numpy
-pandas
-pillow
+numpy==1.26.4
+pandas==2.3.3
+Pillow==10.4.0
+pyarrow==25.0.1
+requests==2.34.2
 
 # Evaluation and visualization
-scikit-learn
-matplotlib
-tqdm
-wandb
+scikit-learn==1.7.2
+matplotlib==3.10.9
+tqdm==4.70.1
+wandb==0.31.2
 
-# Jupyter notebooks
-ipykernel
-
-# Explainable AI
-# Alibi dependencies will be added after compatibility tests.
-
-
-# Explainable AI and VAE
+# Pretrained VAE
 diffusers==0.35.2
 huggingface-hub==0.36.2
-
-
-# 
 accelerate
+
+# Jupyter notebooks
+ipykernel==7.3.0

@@ -1,22 +1,6 @@
+# Counterfactual explanations (PyTorch backend)
+alibi==0.9.6
 
-# XAIalibi environment
-# Python 3.11
-
-# Counterfactual explainers
-alibi[tensorflow]==0.9.6
-
-# TensorFlow backend
-tensorflow==2.14.1
-
-# PyTorch classifier
-torch
-torchvision
-
-# Data processing and visualization
-numpy<2
-scikit-learn
-Pillow
-matplotlib
-
-# Jupyter notebook
-ipykernel
+# Perceptual evaluation
+scikit-image==0.22.0
+lpips==0.1.4

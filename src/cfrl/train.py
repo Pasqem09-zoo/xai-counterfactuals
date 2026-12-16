@@ -166,8 +166,8 @@ def main():
     if CFRL_LOG_EVERY < 1 or CFRL_PRINT_EVERY < 1:
         raise ValueError("Logging frequencies must be positive.")
 
-    if CFRL_EVAL_SAMPLES < 1 or CFRL_VAL_EVAL_SAMPLES < 1:
-        raise ValueError("Evaluation sample counts must be positive.")
+    if CFRL_EVAL_SAMPLES < 1:
+        raise ValueError("Evaluation sample count must be positive.")
 
     if not 0 < CFRL_VAL_FRACTION < 1:
         raise ValueError("Validation fraction must be between 0 and 1.")
@@ -179,12 +179,30 @@ def main():
             f"Run '{CFRL_RUN_NAME}' already exists. Change CFRL_RUN_NAME."
         )
 
-    # Load pretrained model and latent data from the CFRL bundle.
-    checkpoint_path = CFRL_BUNDLE_DIR / "checkpoints" / CHECKPOINT_NAME
-    latent_path = CFRL_BUNDLE_DIR / "results" / "cfrl_training_latents.npz"
-    manifest_path = CFRL_BUNDLE_DIR / "manifest.csv"
+    # Select the data source: original dataset or transfer bundle.
+    if CFRL_BUNDLE_DIR is None:
 
-    for path in (checkpoint_path, latent_path, manifest_path):
+        checkpoint_path = CHECKPOINT_PATH
+        latent_path = CFRL_TRAINING_LATENTS_PATH
+
+        required_files = (checkpoint_path, latent_path)
+
+        if not DATA_DIR.is_dir():
+            raise FileNotFoundError(f"Missing dataset directory: {DATA_DIR}")
+
+    else:
+
+        checkpoint_path = CFRL_BUNDLE_DIR / "checkpoints" / CHECKPOINT_NAME
+        latent_path = CFRL_BUNDLE_DIR / "results" / "cfrl_training_latents.npz"
+        manifest_path = CFRL_BUNDLE_DIR / "manifest.csv"
+
+        required_files = (
+            checkpoint_path,
+            latent_path,
+            manifest_path,
+        )
+
+    for path in required_files:
         if not path.is_file():
             raise FileNotFoundError(f"Missing input file: {path}")
 
@@ -387,7 +405,7 @@ def main():
         val_metrics = evaluate_explainer(
             explainer=explainer,
             predictor=predictor,
-            X_eval=val_images[:CFRL_VAL_EVAL_SAMPLES],
+            X_eval=val_images,
             batch_size=CFRL_TRAIN_BATCH_SIZE,
             output_dir=eval_dir,
             pixel_threshold=CFRL_EVAL_PIXEL_THRESHOLD,
@@ -415,9 +433,36 @@ def main():
 
             wandb.log(wandb_metrics)
 
+
     finally:
         if CFRL_USE_WANDB:
             wandb.finish()
+
+    # Perceptual evaluation (SSIM and LPIPS).
+    if CFRL_PERCEPTUAL_EVAL:
+
+        print("\nStarting perceptual evaluation...", flush=True)
+
+        try:
+            from src.cfrl.evaluate_perceptual import (
+                evaluate_perceptual
+            )
+
+            evaluate_perceptual(
+                input_path=eval_dir / "counterfactuals.npz",
+                batch_size=CFRL_PERCEPTUAL_BATCH_SIZE,
+                device=CFRL_PERCEPTUAL_DEVICE,
+            )
+
+        except Exception as exc:
+            print(
+                f"WARNING: Perceptual evaluation failed: {exc}",
+                flush=True,
+            )
+            print(
+                "The standard CFRL evaluation is unaffected.",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":

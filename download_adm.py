@@ -1,3 +1,28 @@
+"""
+Download ADM-FFHQ-256 images for cross-generator generalization experiments.
+
+This script downloads batches of 100 synthetic facial images from
+the FFHQ Image Attribution dataset hosted on Hugging Face, using
+a previously downloaded metadata file.
+
+Main features:
+- Sequential image selection with reproducible dataset indices.
+- SHA256 checksum verification and image format validation.
+- Resumable downloads by skipping already verified images.
+- Automatic retries for temporary HTTP errors.
+- Manifest containing dataset indices, generation seeds and file paths.
+
+Usage:
+    python download_adm.py 0
+    python download_adm.py 100
+    python download_adm.py 200
+
+Images are saved in data/adm_ffhq_256/images/.
+"""
+
+
+
+
 import argparse
 import csv
 import hashlib
